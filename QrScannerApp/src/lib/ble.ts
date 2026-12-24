@@ -38,6 +38,8 @@ const SUMMARY_MS = 5000;
 const DEVICES_MS = 1000;
 // Kapı sinyali bu süre duyulmazsa tarama yenilenir. Android 30 sn'de 5'ten fazla tarama başlatmayı engeller; daha kısa tutmayın.
 const RESCAN_MS = 10_000;
+// ScanMode.LowLatency (kütüphane koşullu yüklendiği için enum import edilmez). Varsayılan mod pil için aralıklı dinler, sinyali geç bulur.
+const SCAN_MODE_LOW_LATENCY = 2;
 const LOCAL_NAME_RE = /^FB([0-9a-fA-F]{16})$/;
 
 // --- Log ---
@@ -253,7 +255,7 @@ export async function startBleScan(serviceUuid: string, onUpdate: (status: BleSt
     }
     rescanTimer = setInterval(rescan, RESCAN_MS);
     bleLog(`Tarama başladı — kiosk servis kimliği ${serviceUuid}, filtre yok, allowDuplicates=true`);
-    m.startDeviceScan(null, { allowDuplicates: true }, onDevice).catch((e: unknown) => {
+    m.startDeviceScan(null, { allowDuplicates: true, scanMode: SCAN_MODE_LOW_LATENCY }, onDevice).catch((e: unknown) => {
       bleLog(`startDeviceScan başarısız: ${e instanceof Error ? e.message : String(e)}`);
       onUpdate("unavailable", null);
     });
