@@ -33,6 +33,7 @@ const CARD_SLIDE_PX = 80;
 const CARD_HIDDEN_SCALE = 0.94;
 // Giriş/çıkış okunun görsel ağırlığı kutunun bir yanına kaydığı için simge (boyutunun bu oranı kadar) ters yöne kaydırılır.
 const CARD_ICON_NUDGE = 0.095;
+const START_RETRY_MS = 5000;
 
 // Android 12+ (API 31) yayın için "Yakındaki cihazlar" izni ister; daha eskilerde izin gerekmez.
 async function ensureAdvertisePermission(): Promise<boolean> {
@@ -63,23 +64,34 @@ export default function KioskScreen() {
   const [cardAnim] = useState(() => new Animated.Value(0)); // 0 → 1 girer, 1 → 2 çıkar
   const [barAnim] = useState(() => new Animated.Value(1)); // QR'ın altındaki çubuğun doluluğu: 1 → 0
 
-  // 1) Kiosk oturumunu başlat
+  // 1) Kiosk oturumunu başlat. Tabletin başında kimse olmayabilir: başarısız olursa kendiliğinden yeniden denenir.
   useEffect(() => {
-    (async () => {
+    let cancelled = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const startKiosk = async () => {
       try {
         const r = await api<KioskStart>(`/api/mobile/kiosks/${id}/start`, { method: "POST", token: adminToken });
+        if (cancelled) return;
         setOffset(r.serverTime - Date.now());
         sinceRef.current = new Date(r.serverTime).toISOString();
         setStart(r);
+        setError(null);
       } catch (e) {
+        if (cancelled) return;
         if (e instanceof ApiError && e.status === 401) {
           await clearAdminSession();
           router.replace("/admin-login");
           return;
         }
         setError(e instanceof ApiError ? e.message : "Kiosk başlatılamadı.");
+        retry = setTimeout(startKiosk, START_RETRY_MS);
       }
-    })();
+    };
+    void startKiosk();
+    return () => {
+      cancelled = true;
+      clearTimeout(retry);
+    };
   }, [id, adminToken, clearAdminSession]);
 
   // 2) Saat (dilim değişimini yakalamak için)
@@ -202,7 +214,7 @@ export default function KioskScreen() {
     return (
       <Screen>
         <View style={{ flex: 1, justifyContent: "center", width: "100%", maxWidth: 520, alignSelf: "center" }}>
-          <ErrorBox message={error} />
+          <ErrorBox message={`${error} Kendiliğinden yeniden denenecek.`} />
           <Button title="Geri" onPress={() => router.back()} />
         </View>
       </Screen>
