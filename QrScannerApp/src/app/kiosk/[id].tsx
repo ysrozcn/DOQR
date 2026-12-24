@@ -9,7 +9,7 @@ import { BluetoothGate } from "@/components/BluetoothGate";
 import { IconBack, IconBluetoothOff, IconIn, IconOut } from "@/components/icons";
 import { Button, ErrorBox, mono, Screen } from "@/components/ui";
 import { api, ApiError, type KioskFeed, type KioskStart } from "@/lib/api";
-import { bleLog } from "@/lib/ble";
+import { bleLog, subscribeBtState } from "@/lib/ble";
 import { colors } from "@/lib/config";
 import { bleToken, buildQrPayload, slotAt } from "@/lib/protocol";
 import { useSession } from "@/lib/session";
@@ -33,6 +33,7 @@ const CARD_SLIDE_PX = 80;
 const CARD_HIDDEN_SCALE = 0.94;
 // Giriş/çıkış okunun görsel ağırlığı kutunun bir yanına kaydığı için simge (boyutunun bu oranı kadar) ters yöne kaydırılır.
 const CARD_ICON_NUDGE = 0.095;
+const START_RETRY_MS = 5000;
 
 // Android 12+ (API 31) yayın için "Yakındaki cihazlar" izni ister; daha eskilerde izin gerekmez.
 async function ensureAdvertisePermission(): Promise<boolean> {
@@ -63,23 +64,34 @@ export default function KioskScreen() {
   const [cardAnim] = useState(() => new Animated.Value(0)); // 0 → 1 girer, 1 → 2 çıkar
   const [barAnim] = useState(() => new Animated.Value(1)); // QR'ın altındaki çubuğun doluluğu: 1 → 0
 
-  // 1) Kiosk oturumunu başlat
+  // 1) Kiosk oturumunu başlat. Tabletin başında kimse olmayabilir: başarısız olursa kendiliğinden yeniden denenir.
   useEffect(() => {
-    (async () => {
+    let cancelled = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const startKiosk = async () => {
       try {
         const r = await api<KioskStart>(`/api/mobile/kiosks/${id}/start`, { method: "POST", token: adminToken });
+        if (cancelled) return;
         setOffset(r.serverTime - Date.now());
         sinceRef.current = new Date(r.serverTime).toISOString();
         setStart(r);
+        setError(null);
       } catch (e) {
+        if (cancelled) return;
         if (e instanceof ApiError && e.status === 401) {
           await clearAdminSession();
           router.replace("/admin-login");
           return;
         }
         setError(e instanceof ApiError ? e.message : "Kiosk başlatılamadı.");
+        retry = setTimeout(startKiosk, START_RETRY_MS);
       }
-    })();
+    };
+    void startKiosk();
+    return () => {
+      cancelled = true;
+      clearTimeout(retry);
+    };
   }, [id, adminToken, clearAdminSession]);
 
   // 2) Saat (dilim değişimini yakalamak için)
@@ -116,7 +128,7 @@ export default function KioskScreen() {
         if (!KioskBeacon.isSupported()) {
           const android = Platform.OS === "android";
           bleLog(`Kiosk yayını yapılamıyor: ${KioskBeacon.lastError() ?? (android ? "Bluetooth kapalı veya BLE yayını desteklenmiyor" : "iOS BLE service data yayınlayamaz")}`);
-          if (!cancelled) setBle(android ? "off" : "unsupported");
+          if (!cancelled) setBle(android && Number(Platform.Version) >= 26 ? "off" : "unsupported");
           return;
         }
         if (advertisePermission.current === null) advertisePermission.current = await ensureAdvertisePermission();
@@ -125,12 +137,12 @@ export default function KioskScreen() {
           if (!cancelled) setBle("error");
           return;
         }
-        setBle((b) => (b === "on" ? b : "starting"));
+        // Hata uyarısı yayın gerçekten düzelene kadar ekranda kalır (her dilimde "başlatılıyor"a dönüp yanıp sönmez).
+        setBle((b) => (b === "off" ? "starting" : b));
         const token = bleToken(start.secret, start.kiosk.id, slot);
-        await KioskBeacon.start(start.bleServiceUuid, token);
-        const err = KioskBeacon.lastError();
-        bleLog(err ? `Kiosk yayın HATASI: ${err} (dilim ${slot})` : `Kiosk yayında: jeton ${token} (dilim ${slot})`);
-        if (!cancelled) setBle(err ? "error" : "on");
+        await KioskBeacon.start(start.bleServiceUuid, token); // Android yayını onaylayınca döner, onaylamazsa hata fırlatır
+        bleLog(`Kiosk yayında: jeton ${token} (dilim ${slot})`);
+        if (!cancelled) setBle("on");
       } catch (e) {
         bleLog(`Kiosk yayını başlatılamadı: ${e instanceof Error ? e.message : String(e)}`);
         if (!cancelled) setBle("error");
@@ -140,6 +152,18 @@ export default function KioskScreen() {
       cancelled = true;
     };
   }, [start, slot]);
+
+  // Bluetooth kapanınca Android yayını kaldırır. Eski yayın o anda bırakılır (dilim beklenmez: hızlı kapat-aç kaçardı);
+  // Bluetooth açılınca sonraki dilim yayını baştan kurar.
+  useEffect(
+    () =>
+      subscribeBtState((state) => {
+        if (state !== "PoweredOff") return;
+        setBle("off");
+        void KioskBeacon.stop();
+      }),
+    [],
+  );
 
   useEffect(() => () => void KioskBeacon.stop(), []);
 
@@ -190,7 +214,7 @@ export default function KioskScreen() {
     return (
       <Screen>
         <View style={{ flex: 1, justifyContent: "center", width: "100%", maxWidth: 520, alignSelf: "center" }}>
-          <ErrorBox message={error} />
+          <ErrorBox message={`${error} Kendiliğinden yeniden denenecek.`} />
           <Button title="Geri" onPress={() => router.back()} />
         </View>
       </Screen>
@@ -214,12 +238,13 @@ export default function KioskScreen() {
   // QR, kendisine kalan alanın tamamına sığacak kadar büyük olur (telefonda alttaki satırlarla çakışmaz, tablette ekranı doldurur).
   const qrFit = qrArea ? Math.min(qrArea.width - QR_FRAME, qrArea.height - QR_FRAME - QR_FOOTER_HEIGHT) : 0;
   const qrSize = Math.max(Math.min(qrFit * QR_AREA_FILL, tablet ? 720 : 480), 140);
+  const beaconError = KioskBeacon.lastError();
   const bleText: Record<BleState, string> = {
     off: Platform.OS === "android" ? "Bluetooth kapalı veya yayın kullanılamıyor" : "Bluetooth yayını yok",
     starting: "Bluetooth başlatılıyor",
     on: "Bluetooth yayınlanıyor",
-    unsupported: "Bluetooth yayını yok (iOS kiosk)",
-    error: `Bluetooth hatası${KioskBeacon.lastError() ? `: ${KioskBeacon.lastError()}` : ""}`,
+    unsupported: Platform.OS === "android" ? "Bluetooth yayını için Android 8 veya üstü gerekli" : "Bluetooth yayını yok (iOS kiosk)",
+    error: beaconError ? `Bluetooth yayını çalışmıyor. Düzelmezse tableti kapatıp açın. (${beaconError})` : "Bluetooth hatası",
   };
   const bleOk = ble === "on" || ble === "starting";
   const bleAlert = !bleOk && Platform.OS === "android";

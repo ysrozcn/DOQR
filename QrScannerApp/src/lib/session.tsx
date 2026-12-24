@@ -38,6 +38,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // Sabit referans: kiosk ekranı buna bağlı olarak oturum başlatır; her değişimde kiosk yeniden başlardı.
+  const clearAdminSession = useCallback(async () => {
+    await tokens.clearAdmin();
+    setAdminToken(null);
+  }, []);
+
   useEffect(() => {
     (async () => {
       // Cihaz kimliği ilk açılışta üretilir (APP-1); sonraki açılışlarda depodan aynısı okunur.
@@ -72,12 +78,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         await tokens.setAdmin(token);
         setAdminToken(token);
       },
-      clearAdminSession: async () => {
-        await tokens.clearAdmin();
-        setAdminToken(null);
-      },
+      clearAdminSession,
     }),
-    [ready, studentToken, adminToken, student, config, refreshConfig],
+    [ready, studentToken, adminToken, student, config, refreshConfig, clearAdminSession],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

@@ -21,6 +21,7 @@ type Direction = "IN" | "OUT";
 
 // Jeton bu kadar yeniyse kioskun yanında duyulmuş sayılır (dilim 5 sn + tarama gecikmesi).
 const BLE_FRESH_MS = 8000;
+const CONFIG_RETRY_MS = 5000;
 
 // Bluetooth kapalı veya izin yoksa durum satırı yerine BluetoothGate uyarısı görünür.
 const BLE_TEXT: Partial<Record<BleStatus, string>> = {
@@ -65,14 +66,30 @@ export default function Scan() {
     return () => sub.remove();
   }, [getPermission]);
 
+  // Sunucu ayarları alınamadıysa (internet yoktu) BLE taraması başlayamaz: gelene kadar, önceki istek bitince yeniden istenir.
+  const bleServiceUuid = config?.bleServiceUuid;
+  useEffect(() => {
+    if (bleServiceUuid) return;
+    let cancelled = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const loadConfig = async () => {
+      if ((await refreshConfig()) || cancelled) return;
+      retry = setTimeout(loadConfig, CONFIG_RETRY_MS);
+    };
+    void loadConfig();
+    return () => {
+      cancelled = true;
+      clearTimeout(retry);
+    };
+  }, [bleServiceUuid, refreshConfig]);
+
   // Ekran açıkken kioskun BLE jetonu dinlenir; son jeton ref'te tutulur.
   useEffect(() => {
+    if (!bleServiceUuid) return;
     let cancelled = false;
     let stop: (() => void) | null = null;
     (async () => {
-      const cfg = config ?? (await refreshConfig());
-      if (!cfg || cancelled) return;
-      const s = await startBleScan(cfg.bleServiceUuid, (status, latest) => {
+      const s = await startBleScan(bleServiceUuid, (status, latest) => {
         setBleStatus(status);
         if (latest) ble.current = latest;
       });
@@ -83,7 +100,7 @@ export default function Scan() {
       cancelled = true;
       stop?.();
     };
-  }, [config, refreshConfig]);
+  }, [bleServiceUuid]);
 
   useEffect(() => {
     (async () => {
