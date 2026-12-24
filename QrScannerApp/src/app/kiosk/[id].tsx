@@ -125,12 +125,12 @@ export default function KioskScreen() {
           if (!cancelled) setBle("error");
           return;
         }
-        setBle((b) => (b === "on" ? b : "starting"));
+        // Hata uyarısı yayın gerçekten düzelene kadar ekranda kalır (her dilimde "başlatılıyor"a dönüp yanıp sönmez).
+        setBle((b) => (b === "off" ? "starting" : b));
         const token = bleToken(start.secret, start.kiosk.id, slot);
-        await KioskBeacon.start(start.bleServiceUuid, token);
-        const err = KioskBeacon.lastError();
-        bleLog(err ? `Kiosk yayın HATASI: ${err} (dilim ${slot})` : `Kiosk yayında: jeton ${token} (dilim ${slot})`);
-        if (!cancelled) setBle(err ? "error" : "on");
+        await KioskBeacon.start(start.bleServiceUuid, token); // Android yayını onaylayınca döner, onaylamazsa hata fırlatır
+        bleLog(`Kiosk yayında: jeton ${token} (dilim ${slot})`);
+        if (!cancelled) setBle("on");
       } catch (e) {
         bleLog(`Kiosk yayını başlatılamadı: ${e instanceof Error ? e.message : String(e)}`);
         if (!cancelled) setBle("error");
@@ -214,12 +214,13 @@ export default function KioskScreen() {
   // QR, kendisine kalan alanın tamamına sığacak kadar büyük olur (telefonda alttaki satırlarla çakışmaz, tablette ekranı doldurur).
   const qrFit = qrArea ? Math.min(qrArea.width - QR_FRAME, qrArea.height - QR_FRAME - QR_FOOTER_HEIGHT) : 0;
   const qrSize = Math.max(Math.min(qrFit * QR_AREA_FILL, tablet ? 720 : 480), 140);
+  const beaconError = KioskBeacon.lastError();
   const bleText: Record<BleState, string> = {
     off: Platform.OS === "android" ? "Bluetooth kapalı veya yayın kullanılamıyor" : "Bluetooth yayını yok",
     starting: "Bluetooth başlatılıyor",
     on: "Bluetooth yayınlanıyor",
     unsupported: "Bluetooth yayını yok (iOS kiosk)",
-    error: `Bluetooth hatası${KioskBeacon.lastError() ? `: ${KioskBeacon.lastError()}` : ""}`,
+    error: beaconError ? `Bluetooth yayını çalışmıyor. Düzelmezse tableti kapatıp açın. (${beaconError})` : "Bluetooth hatası",
   };
   const bleOk = ble === "on" || ble === "starting";
   const bleAlert = !bleOk && Platform.OS === "android";

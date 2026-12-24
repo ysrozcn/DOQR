@@ -91,7 +91,8 @@ export default function KioskSelect() {
       <Button
         title="QR ekranını başlat"
         disabled={!chosenId}
-        onPress={() => chosenId && router.push({ pathname: "/kiosk/[id]", params: { id: chosenId } })}
+        // navigate: art arda basılınca kiosk ekranı üst üste açılmaz (push açardı).
+        onPress={() => chosenId && router.navigate({ pathname: "/kiosk/[id]", params: { id: chosenId } })}
         style={{ minHeight: 60, borderRadius: 16 }}
       />
     </>
