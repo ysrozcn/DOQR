@@ -36,6 +36,8 @@ type ScanOptions = { onDevices?: (devices: SeenDevice[]) => void; verbose?: bool
 const LOG_LIMIT = 300;
 const SUMMARY_MS = 5000;
 const DEVICES_MS = 1000;
+// Kapı sinyali bu süre duyulmazsa tarama yenilenir. Android 30 sn'de 5'ten fazla tarama başlatmayı engeller; daha kısa tutmayın.
+const RESCAN_MS = 10_000;
 const LOCAL_NAME_RE = /^FB([0-9a-fA-F]{16})$/;
 
 // --- Log ---
@@ -191,6 +193,7 @@ export async function startBleScan(serviceUuid: string, onUpdate: (status: BleSt
   let stopped = false;
   let summaryTimer: ReturnType<typeof setInterval> | null = null;
   let devicesTimer: ReturnType<typeof setInterval> | null = null;
+  let rescanTimer: ReturnType<typeof setInterval> | null = null;
 
   const summary = () => {
     const kiosk = latest
@@ -248,6 +251,7 @@ export async function startBleScan(serviceUuid: string, onUpdate: (status: BleSt
       const onDevices = opts.onDevices;
       devicesTimer = setInterval(() => onDevices(sortedDevices()), DEVICES_MS);
     }
+    rescanTimer = setInterval(rescan, RESCAN_MS);
     bleLog(`Tarama başladı — kiosk servis kimliği ${serviceUuid}, filtre yok, allowDuplicates=true`);
     m.startDeviceScan(null, { allowDuplicates: true }, onDevice).catch((e: unknown) => {
       bleLog(`startDeviceScan başarısız: ${e instanceof Error ? e.message : String(e)}`);
@@ -261,7 +265,17 @@ export async function startBleScan(serviceUuid: string, onUpdate: (status: BleSt
     m.stopDeviceScan().catch(() => {});
     if (summaryTimer) clearInterval(summaryTimer);
     if (devicesTimer) clearInterval(devicesTimer);
+    if (rescanTimer) clearInterval(rescanTimer);
     bleLog(`Tarama durdu (toplam ${packets} paket, ${seen.size} cihaz)`);
+  };
+
+  // Hata veren veya sessizce duran tarama kendiliğinden geri gelmez; öğrencinin ekrandan çıkıp girmesi gerekirdi.
+  const rescan = () => {
+    if (latest && Date.now() - latest.at < RESCAN_MS) return;
+    bleLog("Kapı sinyali duyulmuyor: tarama yenileniyor");
+    latest = null;
+    stopScan();
+    begin();
   };
 
   const unsubscribe = subscribeBtState((s) => {

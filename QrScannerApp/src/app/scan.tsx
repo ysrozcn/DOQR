@@ -21,6 +21,7 @@ type Direction = "IN" | "OUT";
 
 // Jeton bu kadar yeniyse kioskun yanında duyulmuş sayılır (dilim 5 sn + tarama gecikmesi).
 const BLE_FRESH_MS = 8000;
+const CONFIG_RETRY_MS = 5000;
 
 // Bluetooth kapalı veya izin yoksa durum satırı yerine BluetoothGate uyarısı görünür.
 const BLE_TEXT: Partial<Record<BleStatus, string>> = {
@@ -64,6 +65,13 @@ export default function Scan() {
     });
     return () => sub.remove();
   }, [getPermission]);
+
+  // Sunucu ayarları alınamadıysa (internet yoktu) BLE taraması başlayamaz: gelene kadar yeniden istenir.
+  useEffect(() => {
+    if (config) return;
+    const t = setInterval(() => void refreshConfig(), CONFIG_RETRY_MS);
+    return () => clearInterval(t);
+  }, [config, refreshConfig]);
 
   // Ekran açıkken kioskun BLE jetonu dinlenir; son jeton ref'te tutulur.
   useEffect(() => {
