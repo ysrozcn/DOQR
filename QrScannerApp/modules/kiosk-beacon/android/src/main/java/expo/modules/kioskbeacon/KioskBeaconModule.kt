@@ -91,6 +91,7 @@ class KioskBeaconModule : Module() {
       else if (callback == null) begin(data)
     } catch (e: Exception) {
       stop() // bozuk yayın elde tutulmaz; sonraki dilim baştan kurar
+      lastError = e.javaClass.simpleName
       throw e
     }
 

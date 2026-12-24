@@ -116,7 +116,8 @@ export default function KioskScreen() {
         if (!KioskBeacon.isSupported()) {
           const android = Platform.OS === "android";
           bleLog(`Kiosk yayını yapılamıyor: ${KioskBeacon.lastError() ?? (android ? "Bluetooth kapalı veya BLE yayını desteklenmiyor" : "iOS BLE service data yayınlayamaz")}`);
-          if (!cancelled) setBle(android ? "off" : "unsupported");
+          if (!cancelled) setBle(android && Number(Platform.Version) >= 26 ? "off" : "unsupported");
+          await KioskBeacon.stop(); // Bluetooth kapandıysa eski yayın bırakılır; açılınca baştan kurulur
           return;
         }
         if (advertisePermission.current === null) advertisePermission.current = await ensureAdvertisePermission();
@@ -219,7 +220,7 @@ export default function KioskScreen() {
     off: Platform.OS === "android" ? "Bluetooth kapalı veya yayın kullanılamıyor" : "Bluetooth yayını yok",
     starting: "Bluetooth başlatılıyor",
     on: "Bluetooth yayınlanıyor",
-    unsupported: "Bluetooth yayını yok (iOS kiosk)",
+    unsupported: Platform.OS === "android" ? "Bluetooth yayını için Android 8 veya üstü gerekli" : "Bluetooth yayını yok (iOS kiosk)",
     error: beaconError ? `Bluetooth yayını çalışmıyor. Düzelmezse tableti kapatıp açın. (${beaconError})` : "Bluetooth hatası",
   };
   const bleOk = ble === "on" || ble === "starting";
