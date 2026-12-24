@@ -9,7 +9,7 @@ import { BluetoothGate } from "@/components/BluetoothGate";
 import { IconBack, IconBluetoothOff, IconIn, IconOut } from "@/components/icons";
 import { Button, ErrorBox, mono, Screen } from "@/components/ui";
 import { api, ApiError, type KioskFeed, type KioskStart } from "@/lib/api";
-import { bleLog } from "@/lib/ble";
+import { bleLog, subscribeBtState } from "@/lib/ble";
 import { colors } from "@/lib/config";
 import { bleToken, buildQrPayload, slotAt } from "@/lib/protocol";
 import { useSession } from "@/lib/session";
@@ -117,7 +117,6 @@ export default function KioskScreen() {
           const android = Platform.OS === "android";
           bleLog(`Kiosk yayını yapılamıyor: ${KioskBeacon.lastError() ?? (android ? "Bluetooth kapalı veya BLE yayını desteklenmiyor" : "iOS BLE service data yayınlayamaz")}`);
           if (!cancelled) setBle(android && Number(Platform.Version) >= 26 ? "off" : "unsupported");
-          await KioskBeacon.stop(); // Bluetooth kapandıysa eski yayın bırakılır; açılınca baştan kurulur
           return;
         }
         if (advertisePermission.current === null) advertisePermission.current = await ensureAdvertisePermission();
@@ -141,6 +140,18 @@ export default function KioskScreen() {
       cancelled = true;
     };
   }, [start, slot]);
+
+  // Bluetooth kapanınca Android yayını kaldırır. Eski yayın o anda bırakılır (dilim beklenmez: hızlı kapat-aç kaçardı);
+  // Bluetooth açılınca sonraki dilim yayını baştan kurar.
+  useEffect(
+    () =>
+      subscribeBtState((state) => {
+        if (state !== "PoweredOff") return;
+        setBle("off");
+        void KioskBeacon.stop();
+      }),
+    [],
+  );
 
   useEffect(() => () => void KioskBeacon.stop(), []);
 
